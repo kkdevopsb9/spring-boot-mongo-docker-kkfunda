@@ -1,0 +1,115 @@
+pipeline {
+    agent any
+
+    options {
+        skipDefaultCheckout(true)
+        timestamps()
+    }
+
+    tools {
+        maven 'maven-3.9.8'
+    }
+
+    parameters {
+        string(
+            name: 'BRANCH_NAME',
+            defaultValue: 'main',
+            description: 'Git branch to build'
+        )
+    }
+
+    environment {
+        GIT_REPO       = 'https://github.com/kkdevopsb9/spring-boot-mongo-docker-kkfunda.git'
+        IMAGE_NAME     = 'kkdevopsb9/mongospring'
+        IMAGE_TAG      = 'latest'
+        CONTAINER_NAME = 'con1'
+        HOST_PORT      = '8082'
+        APP_PORT       = '8080'
+    }
+
+    stages {
+
+        stage('Checkout Source') {
+            steps {
+                echo "Checking out branch: ${params.BRANCH_NAME}"
+
+                git branch: "${params.BRANCH_NAME}",
+                    url: "${env.GIT_REPO}"
+            }
+        }
+
+        stage('Compile') {
+            steps {
+                sh 'mvn compile'
+            }
+        }
+
+        stage('Build Package') {
+            steps {
+                sh 'mvn clean package'
+            }
+        }
+
+        stage('SonarQube Analysis') {
+            steps {
+                withSonarQubeEnv('sonar') {
+                    sh """
+                    mvn sonar:sonar \
+                    -Dsonar.projectKey=spring-boot-mongo \
+                    -Dsonar.projectName="Spring Boot Mongo Project"
+                    """
+                }
+            }
+        }
+
+        stage('Build Docker Image') {
+            steps {
+                script {
+                    withDockerRegistry(credentialsId: 'docker') {
+                        sh """
+                        docker build \
+                        -t ${IMAGE_NAME}:${IMAGE_TAG} .
+                        """
+                    }
+                }
+            }
+        }
+
+        stage('Push Docker Image') {
+            steps {
+                script {
+                    withDockerRegistry(credentialsId: 'docker') {
+                        sh "docker push ${IMAGE_NAME}:${IMAGE_TAG}"
+                    }
+                }
+            }
+        }
+
+        stage('Deploy Application') {
+            steps {
+                sh """
+                docker rm -f ${CONTAINER_NAME} || true
+
+                docker run -d \
+                    --name ${CONTAINER_NAME} \
+                    -p ${HOST_PORT}:${APP_PORT} \
+                    ${IMAGE_NAME}:${IMAGE_TAG}
+                """
+            }
+        }
+    }
+
+    post {
+        success {
+            echo "Pipeline completed successfully."
+        }
+
+        failure {
+            echo "Pipeline failed."
+        }
+
+        always {
+            cleanWs()
+        }
+    }
+}
